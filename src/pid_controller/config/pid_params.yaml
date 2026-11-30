@@ -1,0 +1,33 @@
+drone_controller:
+  ros__parameters:
+    # --- Drone ---
+    mass: 1.62           # kg, mesuré en vol stationnaire (body 1.5 + rotors)
+    max_omega: 1100.0    # rad/s, vitesse max d'un rotor
+
+    # --- Boucle angle (externe) ---
+    angle.kp: 7.0
+    angle_yaw.kp: 2.0
+    max_rate_rp: 6.0     # rad/s
+    max_rate_yaw: 1.5    # rad/s
+
+    # --- Boucle vitesse angulaire (interne), sortie en rad/s^2 ---
+    rate_rp.kp: 24.0
+    rate_rp.ki: 2.0
+    rate_rp.kd: 0.4
+    rate_yaw.kp: 4.0
+    rate_yaw.ki: 1.0
+    rate_yaw.kd: 0.0
+
+    # --- Pilotage ---
+    max_tilt: 0.45       # rad (~26 deg), inclinaison max (freinage énergique)
+    vh_max: 2.0          # m/s, vitesse horizontale stick à fond
+    yaw_rate_max: 1.0    # rad/s
+    vz_max: 1.5          # m/s, gaz à fond
+    brake.kp: 3.0        # gain vitesse horizontale (freinage au relâché)
+    vz.kp: 5.0
+    vz.ki: 1.5
+    vel_leak_tau: 0.0    # s, 0 = pas d oubli (IMU parfaite d Isaac). Sur un vrai drone : ~10-30
+    idle_ratio: 0.2
+    cmd_timeout: 0.5
+    auto_arm: false
+    isaac_imu_fix: true  # IMU Isaac : intégration dans le repère du drone (false sur un vrai drone)

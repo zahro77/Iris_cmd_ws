@@ -1,0 +1,20 @@
+# Artefacts de compilation colcon
+build/
+install/
+log/
+
+# Enregistrements de vols (CSV de test, régénérables)
+logs/
+
+# Fichiers générés par Isaac Sim / Omniverse
+.thumbs/
+*.usd.bak
+
+# Python
+__pycache__/
+*.pyc
+
+# Éditeurs
+.vscode/
+.idea/
+*.swp
