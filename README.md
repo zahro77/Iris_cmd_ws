@@ -103,7 +103,7 @@ iris_cmd_ws/
 
 ```bash
 # 1. Cloner le dépôt
-git clone https://github.com/<ton-utilisateur>/iris_cmd_ws.git ~/iris_cmd_ws
+git clone https://github.com/zahro77/iris_cmd_ws.git ~/iris_cmd_ws
 cd ~/iris_cmd_ws
 
 # 2. Dépendances ROS 2
