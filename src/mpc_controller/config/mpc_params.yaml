@@ -1,0 +1,54 @@
+drone_controller:
+  ros__parameters:
+    # --- Drone (identique au PID et au LQR) ---
+    mass: 1.62
+    max_omega: 1100.0
+    control_dt: 0.016667   # s, cadence de l'IMU (estimateur et commande)
+    delay_steps: 1         # retard d'actionnement compensé (la commande agit une frame plus tard)
+
+    # --- Horizon de prédiction ---
+    mpc.horizon: 20        # pas
+    mpc.dt: 0.05           # s  -> horizon de 1 s
+
+    # --- Q et R (règle de Bryson : Q_ii = 1/x_max^2, R_jj = 1/u_max^2) ---
+    bryson.v_h: 0.15       # m/s   vitesse horizontale (plus serré que le LQR : l'inclinaison est contrainte)
+    bryson.v_z: 0.3        # m/s   vitesse verticale
+    bryson.angle: 0.3      # rad   roll / pitch
+    bryson.yaw: 0.1        # rad   cap
+    bryson.rate_rp: 1.5    # rad/s p / q
+    bryson.rate_yaw: 1.0   # rad/s r
+    bryson.xi: 0.3         # m     intégrale de la vitesse verticale
+    bryson.thrust: 6.0     # N
+    bryson.tau_rp: 0.8     # N.m
+    bryson.tau_yaw: 0.15   # N.m
+
+    # --- Contraintes (respectées explicitement par l'optimiseur) ---
+    max_tilt: 0.45         # rad (26°), roll et pitch sur tout l'horizon
+    tilt_margin: 0.04      # rad, le QP vise max_tilt - marge (l'inclinaison réelle dépasse de ~2° la prévue)
+    thrust_min: 4.0        # N, poussée totale minimale en vol
+    thrust_max: 33.0       # N, ~80 % de la poussée maximale des 4 rotors
+    tau_rp_max: 1.5        # N.m
+    tau_yaw_max: 0.3       # N.m
+
+    # --- Estimateur : filtre de Kalman à perturbations (écarts-types) ---
+    kalman.q_v: 0.01       # bruit de processus vitesse (m/s par pas)
+    kalman.q_angle: 0.001  # rad
+    kalman.q_rate: 0.01    # rad/s
+    kalman.q_d: 0.03       # m/s^2 : vitesse d'adaptation de la perturbation estimée
+    kalman.r_v: 0.01       # bruit de mesure vitesse (m/s)
+    kalman.r_angle: 0.001  # rad
+    kalman.r_rate: 0.01    # rad/s
+
+    # --- Optimiseur : QP condensé par ADMM ---
+    admm.rho: 1.0
+    admm.max_iter: 1000
+
+    # --- Pilotage (identique au PID et au LQR) ---
+    vh_max: 2.0
+    vz_max: 1.5
+    yaw_rate_max: 1.0
+    vel_leak_tau: 0.0
+    idle_ratio: 0.2
+    cmd_timeout: 0.5
+    auto_arm: false
+    isaac_imu_fix: true

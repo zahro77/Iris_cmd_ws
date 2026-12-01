@@ -3,7 +3,7 @@
 <package format="3">
   <name>lqr_controller</name>
   <version>0.0.0</version>
-  <description>Contrôleur à venir pour le drone Iris (Isaac Sim)</description>
+  <description>Contrôleur LQR (retour d'état, modèle linéarisé au stationnaire) pour le drone Iris sous Isaac Sim, IMU seule</description>
   <maintainer email="zahreddine@todo.todo">zahreddine</maintainer>
   <license>MIT</license>
 
@@ -12,6 +12,9 @@
   <depend>rclcpp</depend>
   <depend>std_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2</depend>
+  <depend>eigen</depend>
   <depend>eigen3_cmake_module</depend>
 
   <test_depend>ament_lint_auto</test_depend>

@@ -97,8 +97,13 @@ def main():
         k, v = kv.split('=')
         subprocess.run(['ros2', 'param', 'set', '/drone_controller', k, v],
                        capture_output=True, check=True)
-    max_tilt = float(subprocess.run(['ros2', 'param', 'get', '/drone_controller', 'max_tilt'],
-                     capture_output=True, text=True).stdout.split()[-1])
+    out = subprocess.run(['ros2', 'param', 'get', '/drone_controller', 'max_tilt'],
+                         capture_output=True, text=True).stdout.split()
+    try:
+        max_tilt = float(out[-1])
+    except (IndexError, ValueError):
+        max_tilt = 0.45   # contrôleur sans ce paramètre (LQR) : référence pour le dépassement
+
     rclpy.init()
     b = Bench()
     b.hold_sim(2.0)

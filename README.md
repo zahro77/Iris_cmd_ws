@@ -1,153 +1,146 @@
 # Iris Drone Control — Isaac Sim + ROS 2, from scratch
 
-Contrôle d'un quadrirotor **Iris** simulé dans **NVIDIA Isaac Sim 4.5**, écrit entièrement à la main en
-**ROS 2 Humble** : sans PX4, sans ArduPilot, sans contrôleur de vol existant. Le drone n'embarque
-qu'**une IMU** (gyroscope + accéléromètre) et se pilote au clavier comme avec une radiocommande.
+Commande d'un quadrirotor **Iris** simulé dans **NVIDIA Isaac Sim 4.5**, écrite entièrement à la main en
+**ROS 2 Humble / C++** : sans PX4, sans ArduPilot, sans contrôleur de vol existant.
+Le drone n'embarque qu'**une IMU** (gyroscope + accéléromètre) et se pilote **au clavier comme avec une
+radiocommande**. Trois lois de commande interchangeables sont implémentées et comparées :
+**PID en cascade**, **LQR** et **MPC** (commande prédictive sous contraintes).
 
-C'est mon premier projet de développement sur Isaac Sim. Il est ouvert et va grandir : d'abord des
-contrôleurs de plus en plus avancés (PID → LQR → MPC → Takagi-Sugeno), puis la perception
-(caméra, lidar, SLAM) et l'intégration de PX4.
+> **État actuel** : PID, LQR et MPC fonctionnels et validés dans Isaac Sim. Le drone décolle, se déplace,
+> tourne, et reste en vol stationnaire dès qu'on relâche les touches, uniquement à partir de l'IMU.
+>
+> C'est mon premier projet de développement sur Isaac Sim. Il est ouvert et va continuer : commande
+> Takagi-Sugeno, puis perception (caméra, lidar, SLAM) et intégration de PX4.
 
-> État actuel : **contrôleur PID en cascade fonctionnel**. Le drone décolle, se déplace, tourne et
-> reste en vol stationnaire quand on relâche les touches, uniquement à partir de l'IMU.
+![Architecture](doc/images/architecture.png)
 
 ---
 
 ## Sommaire
 
-- [Principe](#principe)
-- [Architecture](#architecture)
-- [Structure du dépôt](#structure-du-dépôt)
-- [Prérequis](#prérequis)
-- [Installation](#installation)
-- [Lancement](#lancement)
-- [Pilotage au clavier](#pilotage-au-clavier)
-- [Outils de test et d'analyse](#outils-de-test-et-danalyse)
-- [Résultats](#résultats)
-- [Feuille de route](#feuille-de-route)
-- [Crédits et licence](#crédits-et-licence)
+1. [Points clés](#points-clés)
+2. [Démarrage rapide](#démarrage-rapide)
+3. [Prérequis et installation](#prérequis-et-installation)
+4. [Lancer la simulation et voler](#lancer-la-simulation-et-voler)
+5. [Pilotage au clavier](#pilotage-au-clavier)
+6. [Les trois contrôleurs](#les-trois-contrôleurs)
+7. [Estimation à partir de la seule IMU](#estimation-à-partir-de-la-seule-imu)
+8. [Résultats comparés](#résultats-comparés)
+9. [Outils de vérification et de test](#outils-de-vérification-et-de-test)
+10. [Structure du dépôt](#structure-du-dépôt)
+11. [Documentation](#documentation)
+12. [Feuille de route](#feuille-de-route)
+13. [Limites connues](#limites-connues)
+14. [Crédits et licence](#crédits-et-licence)
 
 ---
 
-## Principe
+## Points clés
 
-- **Simulation** : le modèle 3D du drone Iris vient de [Pegasus Simulator](https://github.com/PegasusSimulator/PegasusSimulator).
-  Dans Isaac Sim, un Action Graph publie l'IMU sur ROS 2, reçoit la vitesse des 4 rotors et applique
-  les forces de poussée (F = kf·ω²) et le couple de lacet sur le drone.
-- **Capteur unique** : une IMU (orientation, vitesse angulaire, accélération). L'odométrie d'Isaac est
-  publiée mais **n'est jamais utilisée par le contrôleur** : elle sert uniquement à mesurer les performances.
-- **Contrôleur** (C++) : estimation de la vitesse par intégration de l'accéléromètre, puis cascade de
-  boucles : vitesse → angle → vitesse angulaire → couple, et une boucle verticale vitesse → poussée.
-  Un mixer exact (matrice d'allocation inversée) répartit poussée et couples sur les 4 rotors.
-- **Pilotage** : les touches commandent des vitesses désirées. Toutes touches relâchées, le drone se
-  remet à plat, freine et reste stationnaire.
+- **Simulation physique** : modèle 3D Iris issu de [Pegasus Simulator](https://github.com/PegasusSimulator/PegasusSimulator).
+  Un Action Graph Isaac Sim publie l'IMU sur ROS 2, reçoit la vitesse des 4 rotors et applique la poussée
+  F = k<sub>f</sub>·ω² sur chaque rotor et le couple de lacet sur le drone.
+- **IMU seule** : la commande n'utilise que l'orientation, le gyroscope et l'accéléromètre. L'odométrie
+  d'Isaac (`/odom`) n'est utilisée que par les outils de test, comme vérité terrain.
+- **Trois contrôleurs, une seule interface** : mêmes topics, même télécommande ; on passe de l'un à l'autre
+  sans toucher à la simulation.
+- **Modèle physique explicite** : équations de Newton-Euler, linéarisation au vol stationnaire,
+  représentation d'état ẋ = Ax + Bu, y = Cx + Du.
+- **Sans dépendance lourde** : solveur de Riccati, filtre de Kalman et solveur de QP (ADMM) écrits avec Eigen.
+- **Vérifié hors ligne et dans Isaac** : outils de simulation du modèle non linéaire, banc de mesure
+  automatique, enregistreur de vol.
 
-La documentation complète (équations, schémas bloc, réglages, limites) est dans [`doc/`](doc/).
+## Démarrage rapide
 
-## Architecture
+```bash
+# 1. compiler
+cd ~/iris_cmd_ws && source /opt/ros/humble/setup.bash
+colcon build && source install/setup.bash
 
-```
- ┌──────────────┐  /cmd_vel, /drone/arm   ┌──────────────────────┐  /quadrotor/rotors_cmd  ┌─────────────────┐
- │ Télécommande │ ──────────────────────▶ │      Contrôleur      │ ──────────────────────▶ │    Isaac Sim    │
- │ (clavier, Tk)│                         │ cascade_controller_  │                         │  iris_p.usd     │
- └──────────────┘                         │ node (C++, 60 Hz)    │ ◀────────────────────── │  Action Graph   │
-                                          └──────────┬───────────┘          /imu           └────────┬────────┘
-                                                     │ /drone/state                                 │ /odom (tests seulement)
-                                                     ▼                                              ▼
-                                               outils de test / analyse  ◀───────────────────────────┘
-```
+# 2. Isaac Sim : ouvrir iris_p.usd puis Play (voir plus bas)
 
-Boucles de commande :
+# 3. un contrôleur au choix
+ros2 launch mpc_controller mpc.launch.py        # ou pid_controller / lqr_controller
 
-```
- sticks ─▶ vitesse désirée ─▶ [boucle vitesse P] ─▶ angle désiré ─▶ [boucle angle P] ─▶ vitesse angulaire désirée
-                                    ▲                                     ▲                         │
-                         vitesse estimée (IMU)                     angles (IMU)                      ▼
-                                                                          gyro (IMU) ─▶ [boucle vitesse angulaire PID] ─▶ couples τ
- gaz ─▶ [boucle verticale PI] ─▶ poussée T ─────────────────────────────────────────────────────────┐   │
-                                                                                                     ▼   ▼
-                                                                         [mixer F = A⁻¹·(T, τ), ω = √(F/kf)] ─▶ rotors
+# 4. la télécommande (autre terminal) : Espace pour armer, Z pour décoller
+ros2 run pid_controller drone_teleop.py
 ```
 
-## Structure du dépôt
-
-```
-iris_cmd_ws/
-├── iris_p.usd                  # scène Isaac Sim : sol, drone, Action Graph (IMU, odom, ROS 2, forces)
-├── iris.usd                    # modèle 3D du drone Iris (Pegasus Simulator)
-├── isaac/
-│   └── rotor_script_node.py    # code du Script Node de l'Action Graph (forces + rotation des hélices)
-├── doc/                        # documentation technique (PDF)
-└── src/
-    ├── pid_controller/         # ✅ contrôleur PID en cascade (fonctionnel)
-    │   ├── src/                #   nœud ROS 2, cascade, PID
-    │   ├── include/
-    │   ├── config/pid_params.yaml   # tous les gains et réglages
-    │   ├── launch/controller.launch.py
-    │   └── scripts/            #   télécommande clavier + outils de test
-    ├── lqr_controller/         # 🚧 à venir
-    └── mpc_controller/         # 🚧 à venir
-```
-
-## Prérequis
+## Prérequis et installation
 
 | Logiciel | Version testée |
 | --- | --- |
 | Ubuntu | 22.04 |
 | ROS 2 | Humble |
-| NVIDIA Isaac Sim | 4.5.0 (extension ROS 2 Bridge activée) |
+| NVIDIA Isaac Sim | 4.5.0, extension *ROS 2 Bridge* activée |
 | GPU | NVIDIA RTX (testé sur RTX 5060 Laptop) |
+| C++ | C++17, Eigen 3.4 (`libeigen3-dev`) |
 | Python | 3.10 avec `tkinter` (`sudo apt install python3-tk`) |
 
-## Installation
-
 ```bash
-# 1. Cloner le dépôt
-git clone https://github.com/zahro77/iris_cmd_ws.git ~/iris_cmd_ws
+git clone https://github.com/zahro77/Iris_cmd_ws.git ~/iris_cmd_ws
 cd ~/iris_cmd_ws
-
-# 2. Dépendances ROS 2
 source /opt/ros/humble/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
-
-# 3. Compilation
-colcon build --packages-select pid_controller
+colcon build --packages-select pid_controller lqr_controller mpc_controller
 source install/setup.bash
 ```
 
-## Lancement
+> `mpc_controller` dépend de la bibliothèque de `lqr_controller` (même modèle) : `colcon` les compile
+> dans le bon ordre.
 
-Il faut **trois terminaux** : la simulation, le contrôleur et la télécommande.
+## Lancer la simulation et voler
 
-**Terminal 1 — Isaac Sim**
+Il faut **trois terminaux** : la simulation, **un** contrôleur, la télécommande.
+
+### Terminal 1 — Isaac Sim
 
 ```bash
 source /opt/ros/humble/setup.bash
 ~/isaacsim-4.5/isaac-sim.sh
 ```
 
-Dans Isaac Sim : `File > Open` → `~/iris_cmd_ws/iris_p.usd`, puis **Play** (▶).
-Vérifier que les topics arrivent :
+Dans Isaac Sim : `File > Open` → `~/iris_cmd_ws/iris_p.usd`, puis **Play** (▶). Vérifier les topics :
 
 ```bash
 ros2 topic list    # doit afficher /clock /imu /odom /quadrotor/rotors_cmd
 ```
 
-**Terminal 2 — Contrôleur**
+### Terminal 2 — un contrôleur au choix
 
 ```bash
 cd ~/iris_cmd_ws && source install/setup.bash
-ros2 launch pid_controller controller.launch.py
 ```
 
-**Terminal 3 — Télécommande**
+| Contrôleur | Commande de lancement | Fichier de réglages |
+| --- | --- | --- |
+| **PID en cascade** | `ros2 launch pid_controller controller.launch.py` | [`pid_params.yaml`](src/pid_controller/config/pid_params.yaml) |
+| **LQR** | `ros2 launch lqr_controller lqr.launch.py` | [`lqr_params.yaml`](src/lqr_controller/config/lqr_params.yaml) |
+| **MPC** | `ros2 launch mpc_controller mpc.launch.py` | [`mpc_params.yaml`](src/mpc_controller/config/mpc_params.yaml) |
+
+Un seul contrôleur à la fois (ils publient tous sur `/quadrotor/rotors_cmd`). Pour changer : `Ctrl+C`, puis
+lancer l'autre. Il est conseillé de poser le drone avant.
+
+### Terminal 3 — télécommande
 
 ```bash
 cd ~/iris_cmd_ws && source install/setup.bash
 ros2 run pid_controller drone_teleop.py
 ```
 
-Une petite fenêtre s'ouvre : cliquer dessus pour qu'elle reçoive le clavier.
+Une petite fenêtre s'ouvre : **cliquer dessus** pour qu'elle reçoive le clavier. La même télécommande sert
+aux trois contrôleurs.
+
+### Réglage en vol
+
+Tous les paramètres se modifient sans redémarrer (le LQR recalcule K, le MPC reconstruit son QP) :
+
+```bash
+ros2 param set /drone_controller brake.kp 3.0        # PID : freinage horizontal
+ros2 param set /drone_controller bryson.v_h 0.25     # LQR / MPC : écart de vitesse acceptable (m/s)
+ros2 param set /drone_controller max_tilt 0.45       # PID / MPC : inclinaison max (rad)
+ros2 param list /drone_controller                    # tous les paramètres du contrôleur actif
+```
 
 ## Pilotage au clavier
 
@@ -156,63 +149,195 @@ Une petite fenêtre s'ouvre : cliquer dessus pour qu'elle reçoive le clavier.
 | `Espace` | armer / désarmer les moteurs |
 | `Échap` | couper les moteurs (arrêt d'urgence) |
 | `Z` / `S` | monter / descendre (1,5 m/s) — `Z` fait décoller |
-| `↑` / `↓` | avancer / reculer (jusqu'à 2 m/s) |
+| `↑` / `↓` | avancer / reculer (jusqu'à 2 m/s, dans le cap du drone) |
 | `←` / `→` | aller à gauche / à droite (jusqu'à 2 m/s) |
 | `Q` / `D` | tourner à gauche / à droite (1 rad/s) |
-| *aucune touche* | le drone se remet à plat, freine et reste stationnaire |
+| *aucune touche* | le drone se remet à plat, freine et reste en vol stationnaire |
 
-Atterrissage : maintenir `S` jusqu'au sol ; le contrôleur détecte qu'il est posé et repasse au ralenti.
+- **Décollage** : `Espace` (armer, hélices au ralenti) puis `Z`.
+- **Atterrissage** : maintenir `S` jusqu'au sol ; le contrôleur détecte qu'il est posé et repasse au ralenti.
+- **Sécurité** : sans commande pendant 0,5 s, les sticks reviennent au neutre (vol stationnaire).
+- La scène limite le drone (D6Joint) à **±5 m en x et y** et **30 m en z**.
 
-Les gains se modifient en vol, sans redémarrer :
+## Les trois contrôleurs
+
+Les trois partagent la même entrée (IMU + sticks), le même estimateur de vitesse et le même mixer
+(répartition exacte de la poussée et des couples sur les 4 rotors, ω<sub>i</sub> = √(F<sub>i</sub>/k<sub>f</sub>)).
+Ce qui change, c'est la loi qui calcule la poussée et les couples.
+
+### PID en cascade — `pid_controller`
+
+Quatre boucles imbriquées : vitesse → angle → vitesse angulaire → couple, plus une boucle verticale PI.
+L'inclinaison est écrêtée à 26°. Simple, robuste, réglage boucle par boucle.
+
+![Schéma bloc du PID](doc/images/schema_pid.png)
+
+### LQR — `lqr_controller`
+
+Un **retour d'état unique** u = −K·(x − x<sub>ref</sub>) remplace la cascade.
+
+- Modèle de **Newton-Euler** linéarisé autour du vol stationnaire.
+- **Représentation d'état** à 10 états : vitesses, angles, vitesses angulaires et intégrale de v<sub>z</sub>.
+- **4 entrées** : poussée et 3 couples.
+- **Discrétisation** exacte à 60 Hz.
+- **Calcul de K** par l'équation de **Riccati discrète**, avec Q et R choisis par la **règle de Bryson**.
+
+![Schéma bloc du LQR](doc/images/schema_lqr.png)
+
+### MPC — `mpc_controller`
+
+**Même modèle et même représentation d'état que le LQR**, auxquels le MPC ajoute :
+
+- **des contraintes garanties** : inclinaison ≤ 26° sur tout l'horizon, poussée et couples bornés ;
+- **une anticipation** : un QP condensé sur un horizon de 1 s (20 pas de 0,05 s), résolu à chaque pas par
+  **ADMM** (algorithme d'OSQP), en 0,1 à 0,6 ms en moyenne ;
+- **un estimateur** : un filtre de Kalman qui estime aussi les **perturbations** (vent, erreur de masse),
+  pour viser le bon équilibre sans erreur statique. On parle de MPC *offset-free* ;
+- **la stabilité** : le coût terminal est la solution de Riccati du LQR ;
+- **la compensation du retard** d'actionnement.
+
+![Schéma bloc du MPC](doc/images/schema_mpc.png)
+
+## Estimation à partir de la seule IMU
+
+Les angles et les vitesses angulaires sont lus directement sur l'IMU. Les **vitesses** sont estimées en
+intégrant l'accéléromètre. Particularité découverte en test : l'IMU d'Isaac dérive la vitesse exprimée dans
+le repère du drone. Le contrôleur intègre donc dans ce repère (`isaac_imu_fix: true`), ce qui fait passer
+l'erreur verticale de 12 m/s à 0,004 m/s sur un vol de 52 s.
+
+Le MPC ajoute un **filtre de Kalman stationnaire à état augmenté** : 9 états physiques et 3 perturbations,
+soit un gain de dimension 12 × 9.
+
+![Schéma bloc de l'estimation](doc/images/schema_estimation.png)
+
+## Résultats comparés
+
+Mesurés dans Isaac Sim, avec `/odom` comme vérité terrain. La commande n'utilise que l'IMU.
+
+| Essai | PID en cascade | LQR | MPC |
+| --- | --- | --- | --- |
+| Arrêt depuis 2 m/s, touche relâchée | 0,74 m en 0,85 s | **0,57 m** en 0,7 s | 0,74 m |
+| Inclinaison max | 26° (écrêtage) | 34° (aucune limite) | **26° (contrainte garantie)** |
+| Oscillations au relâché | 0 | 0 | 0 |
+| Dépassement montée / descente | 16 cm / 25 cm | **4 cm / 4 cm** | 6 cm / 8 cm |
+| Dérive en vol stationnaire | **< 0,001 m/s** | ≈ 0,004 m/s | ≈ 0,005 m/s |
+| Masse sous-estimée de 7 % (simulation) | — | 6,6 cm d'affaissement | **7 mm** |
+| Vent constant (simulation) | — | — | **estimé et compensé** |
+| Temps de calcul par pas | ≈ 0 | ≈ 0 | 0,1 à 7,6 ms |
+
+![Inclinaison LQR et MPC](doc/images/inclinaison_lqr_mpc.png)
+
+Pour résumer :
+- le **LQR** s'arrête le plus vite parce qu'il s'incline sans limite ;
+- le **MPC** tient sa contrainte d'inclinaison et rejette les perturbations constantes, au prix d'une
+  optimisation à chaque pas ;
+- le **PID** reste le plus simple et le plus stable en vol stationnaire.
+
+## Outils de vérification et de test
+
+**Vérification hors ligne** (sans Isaac Sim). Ces outils affichent les matrices du modèle, les gains et les
+pôles, puis simulent le **modèle non linéaire complet** commandé par le contrôleur :
 
 ```bash
-ros2 param set /drone_controller brake.kp 3.0
-ros2 param set /drone_controller max_tilt 0.45
+ros2 run lqr_controller lqr_check     # A, B, C, D, Ad, Bd, Q, R, K, pôles, 5 scénarios
+ros2 run mpc_controller mpc_check     # + gain de Kalman, vent, erreur de masse, temps de calcul du QP
 ```
 
-## Outils de test et d'analyse
-
-Ces scripts utilisent `/odom` comme vérité terrain, uniquement pour mesurer.
+**Diagnostics du MPC en vol** :
 
 ```bash
-# Enregistrer un vol piloté (commandes, IMU, odom, état du contrôleur, moteurs) pendant 180 s
+ros2 topic echo /mpc/diagnostics      # temps QP (ms), itérations, inclinaison prévue, perturbations estimées
+```
+
+**Enregistrer un vol piloté**, pour l'analyser ensuite. Le fichier contient les commandes, l'IMU, l'odom,
+l'état du contrôleur et les moteurs :
+
+```bash
 python3 src/pid_controller/scripts/flight_recorder.py logs/vol1.csv 180
-
-# Banc de réglage automatique : créneaux de stick, mesure du dépassement, de l'arrêt et de la dérive
-# (le drone doit être en vol ; le contrôleur écoute alors /test/cmd_vel)
-ros2 run pid_controller cascade_controller_node --ros-args \
-  --params-file install/pid_controller/share/pid_controller/config/pid_params.yaml \
-  -r __node:=drone_controller -r /cmd_vel:=/test/cmd_vel
-python3 src/pid_controller/scripts/tune_test.py "angle.kp=7.0,rate_rp.kp=24.0"
-
-# Séquence de commandes scriptée
-CMD_TOPIC=/test/cmd_vel python3 src/pid_controller/scripts/seq_test.py logs/test.csv \
-  "2,0,0,1,0" "5,0,0,0,0" "1,1,0,0,0" "5,0,0,0,0"
 ```
 
-## Résultats
+**Banc de réglage automatique**. Il mesure le dépassement, la distance d'arrêt, les oscillations et la dérive.
+Lancez le contrôleur sur un topic de test pour que la télécommande n'interfère pas, puis faites décoller le drone :
 
-Mesurés dans Isaac Sim avec `/odom`, contrôleur PID final :
+```bash
+# remplacer lqr_controller / lqr_controller_node / lqr_params.yaml par la variante pid ou mpc
+ros2 run lqr_controller lqr_controller_node --ros-args \
+  --params-file install/lqr_controller/share/lqr_controller/config/lqr_params.yaml \
+  -r __node:=drone_controller -r /cmd_vel:=/test/cmd_vel
 
-| Essai | Résultat |
+# séquence scriptée : "durée,avant,gauche,gaz,lacet" ; ici réarmement, 1 s au sol, 2 s de montée
+CMD_TOPIC=/test/cmd_vel python3 src/pid_controller/scripts/seq_test.py logs/decollage.csv \
+  rearm "1,0,0,0,0" "2,0,0,1,0" "3,0,0,0,0"
+
+# mesure (avec, en option, des paramètres à tester)
+python3 src/pid_controller/scripts/tune_test.py "bryson.v_h=0.15,bryson.angle=0.3"
+```
+
+## Structure du dépôt
+
+```
+iris_cmd_ws/
+├── iris_p.usd                     # scène Isaac Sim : sol, drone, limites D6Joint, Action Graph (IMU, odom, ROS 2)
+├── iris.usd                       # modèle 3D du drone Iris (Pegasus Simulator)
+├── isaac/
+│   └── rotor_script_node.py       # Script Node : poussée des rotors + vitesse d'affichage des hélices
+├── doc/
+│   ├── rapport_technique_LQR_MPC.pdf
+│   ├── systeme_controle_iris_imu_PID.pdf
+│   ├── lqr_model.md, mpc_model.md
+│   ├── images/                    # schémas du README
+│   └── tools/                     # générateur du rapport PDF et des schémas
+└── src/
+    ├── pid_controller/            # PID en cascade
+    │   ├── src/                   #   nœud, cascade, PID
+    │   ├── config/pid_params.yaml
+    │   ├── launch/controller.launch.py
+    │   └── scripts/               #   télécommande + enregistreur + outils de test
+    ├── lqr_controller/            # LQR
+    │   ├── src/                   #   modèle, Riccati, loi de commande, nœud, lqr_check
+    │   ├── config/lqr_params.yaml
+    │   └── launch/lqr.launch.py
+    └── mpc_controller/            # MPC
+        ├── src/                   #   Kalman, QP par ADMM, MPC, nœud, mpc_check
+        ├── config/mpc_params.yaml
+        └── launch/mpc.launch.py
+```
+
+**Topics ROS 2**
+
+| Topic | Type | Sens | Rôle |
+| --- | --- | --- | --- |
+| `/imu` | `sensor_msgs/Imu` | Isaac → contrôleur | seule mesure de la commande (60 Hz) |
+| `/cmd_vel` | `geometry_msgs/Twist` | télécommande → contrôleur | sticks dans [−1, 1] |
+| `/drone/arm` | `std_msgs/Bool` | télécommande → contrôleur | armer / désarmer |
+| `/quadrotor/rotors_cmd` | `std_msgs/Float64MultiArray` | contrôleur → Isaac | vitesses des 4 rotors (rad/s) |
+| `/drone/state` | `std_msgs/Float64MultiArray` | contrôleur → outils | vitesse estimée, angles, poussée, en vol |
+| `/mpc/diagnostics` | `std_msgs/Float64MultiArray` | MPC → outils | temps QP, itérations, inclinaison prévue, perturbations |
+| `/odom` | `nav_msgs/Odometry` | Isaac → outils de test | vérité terrain, jamais utilisée par la commande |
+
+## Documentation
+
+| Document | Contenu |
 | --- | --- |
-| Vol stationnaire, touches relâchées | dérive < 0,001 m/s sur x, y, z |
-| Arrêt depuis 2 m/s | 0,74 m en 0,85 s, sans rebond ni oscillation |
-| Dépassement d'inclinaison | +1 % |
-| Erreur de vitesse estimée par l'IMU | ≤ 0,06 m/s en manœuvre |
-| Rotation 2 s à 1 rad/s | cap 1,00 rad, tenu ensuite |
+| [`doc/rapport_technique_LQR_MPC.pdf`](doc/rapport_technique_LQR_MPC.pdf) | rapport détaillé (24 p.) : Newton-Euler, linéarisation, représentation d'état, Riccati, Q/R par Bryson, MPC, ADMM, filtre de Kalman, schémas bloc, validation |
+| [`doc/systeme_controle_iris_imu_PID.pdf`](doc/systeme_controle_iris_imu_PID.pdf) | système de contrôle PID : modèle, boucles, interface, limites |
+| [`doc/lqr_model.md`](doc/lqr_model.md) | résumé du LQR |
+| [`doc/mpc_model.md`](doc/mpc_model.md) | résumé du MPC |
 
-Point notable : l'IMU d'Isaac Sim calcule l'accélération en dérivant la vitesse exprimée dans le repère
-du drone. L'intégrer avec la formule d'un vrai accéléromètre faisait dériver le drone de plusieurs m/s ;
-le contrôleur intègre donc dans le repère du drone (paramètre `isaac_imu_fix`, à mettre à `false` sur un vrai drone).
+Le rapport se régénère après une modification du code ou des réglages. Les matrices et les gains sont
+recalculés à partir du modèle, et la génération ne demande pas LaTeX :
+
+```bash
+python3 doc/tools/build_rapport.py
+```
 
 ## Feuille de route
 
 **Contrôle**
-- [x] PID en cascade (vitesse → angle → vitesse angulaire), mixer exact, estimation de vitesse par IMU seule
-- [ ] LQR (linéarisation autour du vol stationnaire)
-- [ ] MPC (commande prédictive avec contraintes)
-- [ ] Takagi-Sugeno (T-S), commande floue par modèles locaux
+- [x] PID en cascade, mixer exact, estimation de vitesse par IMU seule
+- [x] LQR : Newton-Euler linéarisé, Riccati discret, Q et R par la règle de Bryson
+- [x] MPC : contraintes d'inclinaison et d'actionneurs, Kalman à perturbations, QP par ADMM
+- [ ] Takagi-Sugeno (T-S) : commande floue par modèles locaux
 
 **Perception**
 - [ ] Caméra embarquée
@@ -222,13 +347,26 @@ le contrôleur intègre donc dans le repère du drone (paramètre `isaac_imu_fix
 **Intégration**
 - [ ] PX4 sur le drone (SITL avec Isaac Sim)
 
-**Limites actuelles** : sans capteur de position (baromètre, flux optique, GPS), le drone tient une vitesse
-nulle mais pas un point fixe ; sur un vrai drone, le biais de l'accéléromètre ferait dériver l'estimation.
-Les détails sont dans la documentation.
+## Limites connues
+
+- **IMU seule** : sans capteur de position (baromètre, flux optique, GPS), le drone tient une **vitesse
+  nulle**, pas un point fixe. Il dérive très lentement, de quelques millimètres par seconde.
+- **Chocs** : un choc contre une limite de la scène (plafond à 30 m, parois à ±5 m) n'est pas vu par l'IMU à
+  60 Hz, et l'estimation de vitesse est alors faussée. Pour la remettre à zéro, posez le drone avec `S`,
+  puis faites `Espace` deux fois.
+- **Linéarisation** (LQR, MPC) : elle est faite autour du vol stationnaire et devient moins précise au-delà
+  d'environ 30° d'inclinaison.
+- **Passage sur un vrai drone** :
+  - mettre `isaac_imu_fix: false` ;
+  - ajouter un estimateur d'attitude ;
+  - activer `vel_leak_tau` ;
+  - mesurer la masse et k<sub>f</sub> ;
+  - régler les bruits du filtre de Kalman sur l'IMU réelle.
 
 ## Crédits et licence
 
 - Modèle 3D du drone Iris et coefficients des rotors : [Pegasus Simulator](https://github.com/PegasusSimulator/PegasusSimulator)
-  (BSD 3-Clause) — voir [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+  (BSD 3-Clause). Voir [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - Simulation : [NVIDIA Isaac Sim](https://developer.nvidia.com/isaac/sim).
+- Algorithme ADMM : d'après OSQP (Stellato et al., 2020), réimplémenté avec Eigen.
 - Code de ce dépôt : licence [MIT](LICENSE).

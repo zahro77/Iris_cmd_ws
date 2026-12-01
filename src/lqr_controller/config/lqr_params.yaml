@@ -1,0 +1,31 @@
+drone_controller:
+  ros__parameters:
+    # --- Drone (identique au PID) ---
+    mass: 1.62           # kg, mesuré en vol stationnaire
+    max_omega: 1100.0    # rad/s
+    control_dt: 0.016667 # s, pas du LQR discret (= période de l'IMU, 60 Hz)
+
+    # --- Q et R par la règle de Bryson ---
+    # Q_ii = 1 / (écart max acceptable)^2 ; R_jj = 1 / (effort max acceptable)^2
+    # Plus une valeur est petite, plus le LQR "tient" cette grandeur (ou économise cet effort).
+    bryson.v_h: 0.25       # m/s   vitesse horizontale (avant / gauche) — réglé dans Isaac
+    bryson.v_z: 0.3        # m/s   vitesse verticale
+    bryson.angle: 0.25     # rad   roll / pitch — réglé dans Isaac
+    bryson.yaw: 0.1        # rad   cap
+    bryson.rate_rp: 1.5    # rad/s p / q
+    bryson.rate_yaw: 1.0   # rad/s r
+    bryson.xi: 0.3         # m     intégrale de la vitesse verticale
+    bryson.thrust: 6.0     # N     écart de poussée autour de m g
+    bryson.tau_rp: 0.8     # N.m   couples roll / pitch
+    bryson.tau_yaw: 0.15   # N.m   couple de lacet
+
+    # --- Pilotage (identique au PID) ---
+    vh_max: 2.0          # m/s, vitesse horizontale stick à fond
+    vz_max: 1.5          # m/s, gaz à fond
+    yaw_rate_max: 1.0    # rad/s
+    vel_err_clip: 1.5    # m/s, écrêtage des erreurs de vitesse (limite l'inclinaison commandée)
+    vel_leak_tau: 0.0    # s, 0 = pas d'oubli (IMU parfaite d'Isaac)
+    idle_ratio: 0.2
+    cmd_timeout: 0.5
+    auto_arm: false
+    isaac_imu_fix: true  # IMU Isaac : intégration dans le repère du drone (false sur un vrai drone)
