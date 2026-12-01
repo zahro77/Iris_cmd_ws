@@ -1,0 +1,21 @@
+drone_controller:
+  ros__parameters:
+    mass: 1.62
+    max_omega: 1100.0
+    gains_dir: ""            # vide = share/ts_controller/config (fichiers ts_gains_*.txt générés par LMI)
+    nonquadratic: false      # false : Lyapunov quadratique + PDC ; true : Lyapunov non quadratique + non-PDC
+    single_model: false      # true : un seul modèle linéaire (0°), pour comparer au TS
+
+    # Pilotage (mode normal identique aux autres contrôleurs)
+    vh_max: 2.0
+    vz_max: 1.5
+    yaw_rate_max: 1.0
+    # Mode acro (touche A de la télécommande)
+    acro_max_angle: 0.96     # rad (55°), inclinaison à fond de stick
+    acro_rate: 3.0           # rad/s, rampe de la consigne d'angle
+    vel_err_clip: 1.0      # m/s : le freinage du mode normal reste sous ~20 deg (dans sa grille)
+    vel_leak_tau: 0.0
+    idle_ratio: 0.2
+    cmd_timeout: 0.5
+    auto_arm: false
+    isaac_imu_fix: true

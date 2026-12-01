@@ -7,6 +7,7 @@ usage: seq_test.py out.csv ÉTAPE [ÉTAPE ...]
   "rearm"                 : désarme puis réarme (remet l'estimation à zéro) -- au sol uniquement
   "until_z<5,thr"         : maintient thr jusqu'à ce que z (odom) passe la condition
   "goto0,0"               : pilote aux sticks jusqu'à la position (odom) donnée
+  "acro" / "normal"       : mode du contrôleur Takagi-Sugeno
 """
 import csv
 import os
@@ -20,7 +21,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
-from std_msgs.msg import Bool, Float64MultiArray
+from std_msgs.msg import Bool, Float64MultiArray, String
 
 
 class SeqTest(Node):
@@ -28,6 +29,7 @@ class SeqTest(Node):
         super().__init__('seq_test')
         self.cmd = self.create_publisher(Twist, os.environ.get('CMD_TOPIC', '/cmd_vel'), 10)
         self.arm = self.create_publisher(Bool, '/drone/arm', 10)
+        self.mode = self.create_publisher(String, '/drone/mode', 10)
         self.odom = None
         self.yaw = 0.0
         self.state = [0.0] * 8
@@ -80,6 +82,7 @@ def main():
     for _ in range(20):
         rclpy.spin_once(n, timeout_sec=0.05)
     for step in sys.argv[2:]:
+        n.w.writerow(['step', time.time(), step] + [''] * 9)
         if step == 'waitreset':
             # attend que la simu soit remise à zéro : drone à l'endroit, au sol, près de l'origine
             while True:
@@ -94,6 +97,11 @@ def main():
                 n.arm.publish(Bool(data=False))
                 rclpy.spin_once(n, timeout_sec=0.05)
             n.hold(1.0)
+        elif step in ('acro', 'normal'):
+            # mode du contrôleur Takagi-Sugeno (ignoré par PID / LQR / MPC)
+            for _ in range(5):
+                n.mode.publish(String(data=step))
+                rclpy.spin_once(n, timeout_sec=0.02)
         elif step == 'rearm':
             for a in (False, True):
                 for _ in range(3):

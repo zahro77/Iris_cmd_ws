@@ -4,6 +4,7 @@
   ESPACE : armer / désarmer          ÉCHAP : désarmer (arrêt d'urgence)
   Z / S  : monter / descendre        flèches : avancer / reculer / gauche / droite
   Q / D  : tourner gauche / droite
+  A      : mode normal <-> mode acro (contrôleur Takagi-Sugeno ; ignoré par PID / LQR / MPC)
 Touche relâchée -> stick au neutre -> le drone se stabilise et reste stationnaire.
 La fenêtre doit avoir le focus pour recevoir les touches.
 """
@@ -12,7 +13,7 @@ import tkinter as tk
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
 # touche -> (axe, valeur)
 KEYMAP = {
@@ -28,6 +29,8 @@ class Teleop(Node):
         super().__init__('drone_teleop')
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.arm_pub = self.create_publisher(Bool, '/drone/arm', 10)
+        self.mode_pub = self.create_publisher(String, '/drone/mode', 10)
+        self.acro = False
         self.held = set()
         self.pending_release = {}
         self.armed = False
@@ -53,6 +56,8 @@ class Teleop(Node):
             self.set_arm(not self.armed)
         elif k == 'escape':
             self.set_arm(False)
+        elif k == 'a' and k not in self.held:
+            self.acro = not self.acro
         self.held.add(k)
 
     def on_release(self, ev):
@@ -78,10 +83,12 @@ class Teleop(Node):
         t.linear.x, t.linear.y, t.linear.z = axes['fwd'], axes['left'], axes['thr']
         t.angular.z = axes['yaw']
         self.cmd_pub.publish(t)
+        self.mode_pub.publish(String(data='acro' if self.acro else 'normal'))
         rclpy.spin_once(self, timeout_sec=0.0)
 
         self.label.config(text=(
-            f"{'ARMÉ' if self.armed else 'DÉSARMÉ'}   (ESPACE armer, ÉCHAP couper)\n\n"
+            f"{'ARMÉ' if self.armed else 'DÉSARMÉ'}   (ESPACE armer, ÉCHAP couper)\n"
+            f"mode {'ACRO (grands angles)' if self.acro else 'NORMAL'}   (A pour changer)\n\n"
             f"gaz  (Z/S)      : {axes['thr']:+.0f}\n"
             f"avant (↑/↓)     : {axes['fwd']:+.0f}\n"
             f"gauche (←/→)    : {axes['left']:+.0f}\n"
